@@ -12,38 +12,27 @@
 # Description: Build OpenWrt using GitHub Actions
 #
 
-name: Build_Multi_Platform(V6)
+name: TUIC 2.0.0 isolate X86 and R6S
 
 on:
-  repository_dispatch:
-    types: [openwrt_source_update_v6]
-  workflow_dispatch:
-    inputs:
-      ssh:
-        description: 'SSH connection to Actions'
-        required: false
-        default: 'false'
-      force_rebuild:
-        description: 'Build from scratch'
-        required: false
-        type: boolean
-        default: false
+  push:
+    branches: [validation/tuic-2.0.0-20261129]
 
 concurrency:
   group: openwrt-repository-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+  packages: read
   actions: read
 
 env:
   UPLOAD_BIN_DIR: false
   UPLOAD_FIRMWARE: true
   UPLOAD_ARTIFACT: true
-  UPLOAD_RELEASE: true
-  FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || github.event.client_payload.force_rebuild || false }}
+  UPLOAD_RELEASE: false
+  FORCE_REBUILD: 'false'
 
 jobs:
   job_init: 
@@ -69,7 +58,7 @@ jobs:
       - name: Read Platforms From File
         id: read-platforms
         env:
-          FC_BUILD_PLATFORMS: ${{ github.event.client_payload.build_platforms || '' }}
+          FC_BUILD_PLATFORMS: 'X86,R6S'
         run: |
           bash compile_script/platforms.sh
           python3 - <<'MATRIX_SCOPE'
@@ -290,6 +279,7 @@ jobs:
           overwrite: true
 
       - name: Create Release Tag
+        if: ${{ false }}
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -742,7 +732,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Checkpoint Cache (Save Base to GHCR)
-        if: steps.matrix_status.outputs.status != 'success' && steps.compile_base.outcome == 'success' && matrix.platform != 'X86_VMware' && matrix.platform != 'X86_AllImages'
+        if: ${{ false }}
         continue-on-error: true
         run: |
           echo "==== 智能探测 Base 是否更新 ===="
@@ -1301,7 +1291,7 @@ jobs:
 
 
       - name: Upload Firmware To Release Directly
-        if: steps.organize.outcome == 'success' && steps.matrix_status.outputs.status != 'success'
+        if: ${{ false }}
         continue-on-error: ${{ matrix.platform == 'X86_VMware' || matrix.platform == 'X86_AllImages' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1366,7 +1356,7 @@ jobs:
 
       - name: Recover same-run X86 firmware from Release
         id: recover_x86_firmware
-        if: steps.download_x86_firmware.outcome == 'failure'
+        if: ${{ false }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -2554,7 +2544,7 @@ jobs:
           retention-days: 5
   job_organize_tags:
     needs: [job_init, job_source_init, job_generate_release_tag, job_compile_and_upload, job_build_x86_installer_iso]
-    if: ${{ !cancelled() && needs.job_source_init.result == 'success' && needs.job_generate_release_tag.result == 'success' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     name: Organize-Release-Tags
@@ -2600,7 +2590,7 @@ jobs:
 
   job_fullcone_auto_retry:
     needs: [job_init, job_source_init, job_generate_release_tag, job_compile_and_upload, job_build_x86_installer_iso, job_organize_tags]
-    if: ${{ always() && fromJSON(github.run_attempt) < 3 }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     name: Schedule-Automatic-Retry
