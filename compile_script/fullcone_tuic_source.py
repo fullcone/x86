@@ -66,16 +66,31 @@ def prefetch() -> None:
     print(f"Verified {filename} SHA-256 {expected}")
 
 
+def obsolete_patch(recipe: Path) -> Path | None:
+    """Only remove the audited 1.x patch; report any unexpected replacement."""
+    path = recipe.parent / "patches" / "001-Fix-rust-stable-build.patch"
+    if not path.exists():
+        return None
+    raw = path.read_text(encoding="utf-8").encode("utf-8")
+    if hashlib.sha256(raw).hexdigest() != "9f25f63aa48e7f56370fa1854f674aec7777d376985f93567f2d434a0eff8fd0":
+        raise ValueError(f"unexpected content in {path.name}; review upstream TUIC patch")
+    return path
+
+
 def main() -> None:
     recipe = Path(sys.argv[1]) if len(sys.argv) == 2 else RECIPE
     try:
         previous = recipe.read_text(encoding="utf-8")
         updated = patch_recipe(previous)
+        retired_patch = obsolete_patch(recipe)
         if updated != previous:
             recipe.write_text(updated, encoding="utf-8", newline="\n")
         print("Pinned tuic-client 2.0.0 source and Cargo.lock")
         if len(sys.argv) == 1:
             prefetch()
+        if retired_patch is not None:
+            retired_patch.unlink()
+            print(f"Removed obsolete TUIC 1.x patch {retired_patch.name}")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"TUIC package preparation: {exc}") from exc
 
