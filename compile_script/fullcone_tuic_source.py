@@ -22,6 +22,31 @@ REVISIONS = {
 }
 
 
+# libclang does not inherit TARGET_CC's include search paths. Ask GCC where
+# the target libc lives instead of assuming that -print-sysroot is populated.
+BINDGEN_MARKER = "fullcone ARM64 musl TUIC bindgen"
+BINDGEN_SETUP = "".join(line + " \\" + "\n" for line in (
+    r'		: "fullcone ARM64 musl TUIC bindgen";',
+    r'		if [ "$(RUSTC_TARGET_ARCH)" = aarch64-unknown-linux-musl ]; then',
+    r"""			tuic_gcc_headers=$$(printf '\043include <stdlib.h>\n' | $(TARGET_CC) $(TARGET_CPPFLAGS) -M -x c -) || exit 1;""",
+    r"""			tuic_libc_header=$$(printf '%s\n' "$$tuic_gcc_headers" | awk '{for(i=1;i<=NF;i++) if($$i ~ /^\/.*\/stdlib[.]h$$/) {print $$i; exit}}');""",
+    r'			tuic_libc_header=$$(realpath -e "$$tuic_libc_header") || exit 1;',
+    r'			tuic_toolchain=$$(realpath -e "$(TOOLCHAIN_DIR)") || exit 1;',
+    r'			case "$$tuic_libc_header" in "$$tuic_toolchain"/*/stdlib.h) ;; *) echo "TUIC: unexpected musl header: $$tuic_libc_header" >&2; exit 1;; esac;',
+    r'			tuic_musl_include=$$(dirname "$$tuic_libc_header");',
+    r'			if printenv BINDGEN_EXTRA_CLANG_ARGS_aarch64-unknown-linux-musl >/dev/null; then echo "TUIC: conflicting bindgen target flags" >&2; exit 1; fi;',
+    r'			export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl="-nostdlibinc -isystem $$tuic_musl_include";',
+    r'			echo "TUIC bindgen ARM64 musl headers: $$tuic_musl_include";',
+    r'''			if [ "$$FC_TUIC_BINDGEN_TRACE" = 1 ]; then''',
+    r'''				tuic_trace=$$(printf '\043include <stdlib.h>\n\043include <stdint.h>\n' | clang --target=aarch64-unknown-linux-musl -nostdlibinc -isystem "$$tuic_musl_include" -H -fsyntax-only -x c - 2>&1) || { printf '%s\n' "$$tuic_trace" >&2; exit 1; };''',
+    r'''				printf '%s\n' "$$tuic_trace";''',
+    r'''				printf '%s\n' "$$tuic_trace" | grep -F "$$tuic_libc_header" >/dev/null || exit 1;''',
+    r'''				if printf '%s\n' "$$tuic_trace" | grep -Eq '^[.]+ /usr/(local/)?include/'; then echo "TUIC: host header in ARM64 trace" >&2; exit 1; fi;''',
+    r'''			fi;''',
+    r'		fi;',
+))
+
+
 def patch_recipe(text: str) -> str:
     for key, (before, after) in REVISIONS.items():
         pattern = re.compile(rf"^{key}:=(.*)$", re.MULTILINE)
@@ -37,6 +62,21 @@ def patch_recipe(text: str) -> str:
     text, count = dependency.subn(lambda match: match[1] + " +libstdcpp", text)
     if count != 1:
         raise ValueError("unexpected TUIC architecture dependency")
+    continuation = " \\" + "\n"
+    cargo_vars = "\t\t$(CARGO_PKG_CONFIG_VARS)" + continuation
+    if text.count(cargo_vars) != 1:
+        raise ValueError("unexpected TUIC cargo environment")
+    if BINDGEN_MARKER not in text:
+        text = text.replace(cargo_vars, BINDGEN_SETUP + cargo_vars, 1)
+    elif text.count(BINDGEN_SETUP) != 1:
+        raise ValueError("unexpected existing TUIC bindgen setup")
+    # A successful popd must not hide a failed Cargo build.
+    old_finish = "\t\t\t$(call Select/Features) ;" + continuation
+    new_finish = "\t\t\t$(call Select/Features) || exit $$? ;" + continuation
+    if text.count(old_finish) == 1 and new_finish not in text:
+        text = text.replace(old_finish, new_finish, 1)
+    elif text.count(new_finish) != 1 or old_finish in text:
+        raise ValueError("unexpected TUIC cargo status handling")
     return text
 
 
