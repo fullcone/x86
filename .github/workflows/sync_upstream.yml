@@ -82,6 +82,7 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/backup/.github/workflows
           cp .github/workflows/sync_upstream.yml /tmp/backup/.github/workflows/
+          install -D -m 0644 compile_script/fullcone_tuic_source.py /tmp/backup/compile_script/fullcone_tuic_source.py
 
       - name: Sync upstream
         id: upstream
@@ -662,6 +663,28 @@ jobs:
                   raise SystemExit("diy-part3 attempts anchor is missing or ambiguous")
               text = text.replace(anchor, 'attempts="${1:-1}"\n\n# fullcone fail-fast diy-part3\nset -euo pipefail\n', 1)
           path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Restore TUIC package source preparation
+        run: |
+          set -euo pipefail
+          install -m 0644 /tmp/backup/compile_script/fullcone_tuic_source.py compile_script/fullcone_tuic_source.py
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("diy_script/immortalwrt_diy/diy-part3.sh")
+          text = path.read_text(encoding="utf-8")
+          marker = "# fullcone TUIC source preparation"
+          if marker not in text:
+              first, newline, rest = text.partition("\n")
+              if not newline or not first.startswith("#!"):
+                  raise SystemExit("unexpected ImmortalWrt DIY part 3 script")
+              hook = marker + '\n(cd "$GITHUB_WORKSPACE/openwrt" && python3 "$GITHUB_WORKSPACE/compile_script/fullcone_tuic_source.py") || exit 1\n'
+              path.write_text(first + newline + hook + rest, encoding="utf-8")
+          deps = Path("diy_script/immortalwrt_dependence")
+          text = deps.read_text(encoding="utf-8")
+          if "libclang-dev" not in text.split():
+              deps.write_text(text.rstrip("\n") + "\nlibclang-dev\n", encoding="utf-8")
           PY
 
       - name: Patch Nikki mihomo Kconfig conflict

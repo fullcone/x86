@@ -1,4 +1,6 @@
 #!/bin/bash
+# fullcone TUIC source preparation
+(cd "$GITHUB_WORKSPACE/openwrt" && python3 "$GITHUB_WORKSPACE/compile_script/fullcone_tuic_source.py") || exit 1
 #
 # Copyright (c) 2019-2025 SmallProgram <https://github.com/smallprogram>
 #
