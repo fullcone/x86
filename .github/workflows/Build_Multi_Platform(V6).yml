@@ -12,11 +12,11 @@
 # Description: Build OpenWrt using GitHub Actions
 #
 
-name: TUIC 2.0.0 cold-source and package gate
+name: TUIC 2.0.0 R6S Rust and firmware verification
 
 on:
   push:
-    branches: [validation/tuic-2.0.0-patch-guard-20261129]
+    branches: [validation/tuic-2.0.0-r6s-rust-20261130]
 
 concurrency:
   group: openwrt-repository-${{ github.repository }}-${{ github.ref }}
@@ -58,7 +58,7 @@ jobs:
       - name: Read Platforms From File
         id: read-platforms
         env:
-          FC_BUILD_PLATFORMS: 'X86,R6S'
+          FC_BUILD_PLATFORMS: 'R6S'
         run: |
           bash compile_script/platforms.sh
           python3 - <<'MATRIX_SCOPE'
@@ -1096,10 +1096,11 @@ jobs:
           path: download-packages.log
           if-no-files-found: warn
           retention-days: 7
-      - name: Verify TUIC 2.0.0 target package before full firmware
+      - name: Build host Rust as needed and verify TUIC 2.0.0 for R6S
         id: tuic_gate
         if: steps.matrix_status.outputs.status != 'success' && !cancelled() && steps.compile_base.outcome == 'success'
-        timeout-minutes: 65
+        # Cold host LLVM/Rust alone exceeded the previous 65-minute gate.
+        timeout-minutes: 140
         run: |
           set -euo pipefail
           cd openwrt
@@ -1107,7 +1108,17 @@ jobs:
           test "$(readlink -f package/feeds/helloworld/tuic-client)" = "$(readlink -f feeds/helloworld/tuic-client)"
           echo 'bc40d9d264fe11219cdcb57c60ce74efe883fdd033f12dbbf13fbeb0804c3284  dl/tuic-client-2.0.0.tar.gz' | sha256sum --check --strict
           make package/feeds/helloworld/tuic-client/clean V=s
-          make package/feeds/helloworld/tuic-client/compile -j"$(nproc)" V=s 2>&1 | tee "$GITHUB_WORKSPACE/tuic-package-${{ matrix.platform }}.log"
+          started=$SECONDS
+          gate_log="$GITHUB_WORKSPACE/tuic-package-${{ matrix.platform }}.log"
+          # Stop make before the Actions step cap so diagnostics can be uploaded.
+          set +e
+          timeout --verbose --signal=TERM --kill-after=30s 135m \
+            make package/feeds/helloworld/tuic-client/compile -j"$(nproc)" V=s 2>&1 | tee "$gate_log"
+          gate_status=("${PIPESTATUS[@]}")
+          set -e
+          echo "Rust/TUIC gate elapsed: $((SECONDS-started)) seconds; make status: ${gate_status[0]}; log status: ${gate_status[1]}" | tee -a "$gate_log"
+          if (( gate_status[0] != 0 )); then exit "${gate_status[0]}"; fi
+          if (( gate_status[1] != 0 )); then exit "${gate_status[1]}"; fi
           artifact="$(find bin/packages -type f -path '*/helloworld/tuic-client-2.0.0-r1.apk' -print -quit)"
           test -n "$artifact" && test -s "$artifact"
           sha256sum "$artifact"
@@ -1364,7 +1375,7 @@ jobs:
 
   job_build_x86_installer_iso:
     needs: [job_init, job_compile_and_upload]
-    if: always() && !cancelled() && needs.job_init.result == 'success' && contains(fromJSON(needs.job_init.outputs.platforms).*.platform, 'X86')
+    if: ${{ false }}
     # The installer depends on the host OS kernel and GRUB packages.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
