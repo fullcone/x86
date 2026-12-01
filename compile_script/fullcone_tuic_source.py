@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Pin TUIC to 2.0.0 until the helloworld feed migrates the recipe."""
 import hashlib
+import os
 import re
 import subprocess
+import shlex
 import tempfile
 import sys
 from pathlib import Path
@@ -22,6 +24,46 @@ REVISIONS = {
 }
 
 
+
+ARM64_MUSL = "aarch64-unknown-linux-musl"
+
+
+def cargo_with_bindgen(args: list[str]) -> None:
+    """Set target-only Clang flags outside of OpenWrt's Make expansion."""
+    target, toolchain, *command = args
+    divider = command.index("--")
+    compiler, cargo = command[:divider], command[divider + 1:]
+    env = os.environ.copy()
+    if target == ARM64_MUSL:
+        probe = subprocess.run(
+            [*compiler, "-M", "-x", "c", "-"],
+            input="#include <stdlib.h>\n", text=True, stdout=subprocess.PIPE, check=True,
+        )
+        dependencies = shlex.split(probe.stdout.replace("\\\n", " ").partition(":")[2])
+        libc = next((Path(x).resolve(strict=True) for x in dependencies
+                     if Path(x).name == "stdlib.h"), None)
+        root = Path(toolchain).resolve(strict=True)
+        if libc is None or not libc.is_relative_to(root):
+            raise ValueError(f"unexpected ARM64 musl stdlib.h: {libc!s}")
+        if f"BINDGEN_EXTRA_CLANG_ARGS_{target}" in env:
+            raise ValueError("conflicting bindgen target flags")
+        flags = ["-nostdlibinc", "-isystem", str(libc.parent)]
+        env["BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl"] = shlex.join(flags)
+        print(f"TUIC bindgen ARM64 musl headers: {libc.parent}", flush=True)
+        if env.get("FC_TUIC_BINDGEN_TRACE") == "1":
+            trace = subprocess.run(
+                ["clang", f"--target={target}", *flags, "-H", "-fsyntax-only", "-x", "c", "-"],
+                input="#include <stdlib.h>\n#include <stdint.h>\n", text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            print(trace.stdout, end="", flush=True)
+            if trace.returncode or str(libc) not in trace.stdout or re.search(
+                r"(?m)^\.+ /usr/(?:local/)?include/", trace.stdout
+            ):
+                raise ValueError("ARM64 Clang header validation failed")
+    os.execvpe(cargo[0], cargo, env)
+
+
 def patch_recipe(text: str) -> str:
     for key, (before, after) in REVISIONS.items():
         pattern = re.compile(rf"^{key}:=(.*)$", re.MULTILINE)
@@ -29,10 +71,28 @@ def patch_recipe(text: str) -> str:
         if found not in ([before], [after]):
             raise ValueError(f"unexpected {key}: {found!r}; review upstream TUIC recipe")
         text = pattern.sub(lambda _: f"{key}:={after}", text)
-    build = re.compile(r"^([ \t]*cargo build --release)( --locked)?(?= \\$)", re.MULTILINE)
-    text, count = build.subn(lambda match: match[1] + " --locked", text)
+    helper = Path(__file__).resolve().as_posix()
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", helper):
+        raise ValueError("unsupported TUIC helper path for OpenWrt Make")
+    wrapper = (
+        f'python3 {helper} --bindgen-exec "$(RUSTC_TARGET_ARCH)" "$(TOOLCHAIN_DIR)" '
+        "$(TARGET_CC) $(TARGET_CPPFLAGS) -- "
+    )
+    cargo = "cargo build --release"
+    build = re.compile(
+        rf"^([ \t]*)(?:{re.escape(wrapper)})?{re.escape(cargo)}(?: --locked)?(?= \\$)",
+        re.MULTILINE,
+    )
+    text, count = build.subn(lambda match: match[1] + wrapper + cargo + " --locked", text)
     if count != 1:
         raise ValueError("unexpected TUIC cargo command; review upstream recipe")
+    continuation = " \\" + "\n"
+    old_finish = "\t\t\t$(call Select/Features) ;" + continuation + "\t\tpopd"
+    new_finish = "\t\t\t$(call Select/Features) &&" + continuation + "\t\tpopd"
+    if text.count(old_finish) == 1 and new_finish not in text:
+        text = text.replace(old_finish, new_finish, 1)
+    elif text.count(new_finish) != 1 or old_finish in text:
+        raise ValueError("unexpected TUIC cargo status handling")
     dependency = re.compile(r"^(\s*DEPENDS:=@\([^\n)]+\))( \+libstdcpp)?$", re.MULTILINE)
     text, count = dependency.subn(lambda match: match[1] + " +libstdcpp", text)
     if count != 1:
@@ -80,6 +140,9 @@ def obsolete_patch(recipe: Path) -> Path | None:
 def main() -> None:
     recipe = Path(sys.argv[1]) if len(sys.argv) == 2 else RECIPE
     try:
+        if sys.argv[1:2] == ["--bindgen-exec"]:
+            cargo_with_bindgen(sys.argv[2:])
+            return
         previous = recipe.read_text(encoding="utf-8")
         updated = patch_recipe(previous)
         retired_patch = obsolete_patch(recipe)
