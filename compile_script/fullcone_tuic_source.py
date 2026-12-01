@@ -40,16 +40,20 @@ def cargo_with_bindgen(args: list[str]) -> None:
             input="#include <stdlib.h>\n", text=True, stdout=subprocess.PIPE, check=True,
         )
         dependencies = shlex.split(probe.stdout.replace("\\\n", " ").partition(":")[2])
-        libc = next((Path(x).resolve(strict=True) for x in dependencies
-                     if Path(x).name == "stdlib.h"), None)
+        # GCC may enter a fortify wrapper before the real musl header via
+        # #include_next. Preserve the whole chain in preprocessing order.
+        headers = list(dict.fromkeys(Path(x).absolute() for x in dependencies
+                                     if Path(x).name == "stdlib.h"))
         root = Path(toolchain).resolve(strict=True)
-        if libc is None or not libc.is_relative_to(root):
-            raise ValueError(f"unexpected ARM64 musl stdlib.h: {libc!s}")
+        if not headers or any(not path.resolve(strict=True).is_relative_to(root)
+                              for path in headers):
+            raise ValueError(f"unexpected ARM64 musl stdlib.h chain: {headers!r}")
         if f"BINDGEN_EXTRA_CLANG_ARGS_{target}" in env:
             raise ValueError("conflicting bindgen target flags")
-        flags = ["-nostdlibinc", "-isystem", str(libc.parent)]
+        directories = list(dict.fromkeys(path.parent for path in headers))
+        flags = ["-nostdlibinc", *(arg for path in directories for arg in ("-isystem", str(path)))]
         env["BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_musl"] = shlex.join(flags)
-        print(f"TUIC bindgen ARM64 musl headers: {libc.parent}", flush=True)
+        print(f"TUIC bindgen ARM64 musl headers: {', '.join(map(str, directories))}", flush=True)
         if env.get("FC_TUIC_BINDGEN_TRACE") == "1":
             trace = subprocess.run(
                 ["clang", f"--target={target}", *flags, "-H", "-fsyntax-only", "-x", "c", "-"],
@@ -57,7 +61,8 @@ def cargo_with_bindgen(args: list[str]) -> None:
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             print(trace.stdout, end="", flush=True)
-            if trace.returncode or str(libc) not in trace.stdout or re.search(
+            traced = set(re.findall(r"(?m)^\.+ (.+)$", trace.stdout))
+            if trace.returncode or any(str(path) not in traced for path in headers) or re.search(
                 r"(?m)^\.+ /usr/(?:local/)?include/", trace.stdout
             ):
                 raise ValueError("ARM64 Clang header validation failed")
