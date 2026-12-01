@@ -16,7 +16,7 @@ name: TUIC 2.0.0 ARM64 musl isolation verification
 
 on:
   push:
-    branches: [validation/tuic-arm64-musl-20261202]
+    branches: [validation/tuic-arm64-musl-headers-20261202]
 
 concurrency:
   group: openwrt-repository-${{ github.repository }}-${{ github.ref }}
