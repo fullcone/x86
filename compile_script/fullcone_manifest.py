@@ -1,11 +1,17 @@
 from pathlib import Path
 import sys
-config=Path(sys.argv[1]).read_text().splitlines()
+from fullcone_tuic_packages import require_config, require_manifest
+config_text=Path(sys.argv[1]).read_text(encoding="utf-8")
+config=config_text.splitlines()
+source,target=sys.argv[3:5]
+require_config(source,target,config_text)
 manifests=list(Path(sys.argv[2]).glob('*.manifest'))
 if not manifests: raise SystemExit('Missing firmware manifest')
 features=['nikki', 'luci-app-nikki', 'luci-i18n-nikki-zh-cn', 'mihomo-meta', 'fullcone-flow', 'luci-app-accesspolicycontroller', 'tc-full', 'smartdns', 'smartdns-ui', 'luci-app-smartdns', 'fullcone-target-gpt', 'sgdisk']
 for path in manifests:
-    packages={line.split(' - ',1)[0] for line in path.read_text().splitlines()}
+    lines=path.read_text(encoding='utf-8').splitlines()
+    require_manifest(source,target,path,lines)
+    packages={line.split(' - ',1)[0] for line in lines}
     missing=[p for p in features if 'CONFIG_PACKAGE_'+p+'=y' in config and p not in packages]
     if missing: raise SystemExit(f'{path}: selected packages missing: {missing}')
 

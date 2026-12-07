@@ -1279,7 +1279,7 @@ jobs:
               done
           fi
 
-          python3 "$GITHUB_WORKSPACE/compile_script/fullcone_manifest.py" "$GITHUB_WORKSPACE/openwrt/.config" .
+          python3 "$GITHUB_WORKSPACE/compile_script/fullcone_manifest.py" "$GITHUB_WORKSPACE/openwrt/.config" . "${{ matrix.source_code_platform }}" "${{ matrix.platform }}"
           rm -f sha256sums
           find . -maxdepth 1 -type f ! -name '*-sha256sums' -print0 | sort -z | xargs -0 sha256sum > "$metadata_prefix-sha256sums"
           echo "FIRMWARE=$firmware_path" >> $GITHUB_OUTPUT

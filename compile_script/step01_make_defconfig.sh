@@ -37,6 +37,7 @@ for i in "${selected_platforms[@]}"; do
         echo "Invalid package Kconfig for $i"
         exit 1
     fi
+    python3 "$GITHUB_WORKSPACE/compile_script/fullcone_tuic_packages.py" check "$source_code_platform" "$i" .config || exit 1
     case "$i" in
         X86|X86_AllImages|X86_VMware)
             for package in nikki luci-app-nikki luci-i18n-nikki-zh-cn mihomo-meta tc-full fullcone-flow luci-app-accesspolicycontroller smartdns smartdns-ui luci-app-smartdns; do

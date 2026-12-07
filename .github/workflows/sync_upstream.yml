@@ -83,6 +83,7 @@ jobs:
           mkdir -p /tmp/backup/.github/workflows
           cp .github/workflows/sync_upstream.yml /tmp/backup/.github/workflows/
           install -D -m 0644 compile_script/fullcone_tuic_source.py /tmp/backup/compile_script/fullcone_tuic_source.py
+          install -D -m 0644 compile_script/fullcone_tuic_packages.py /tmp/backup/compile_script/fullcone_tuic_packages.py
 
       - name: Sync upstream
         id: upstream
@@ -675,6 +676,8 @@ jobs:
         run: |
           set -euo pipefail
           install -m 0644 /tmp/backup/compile_script/fullcone_tuic_source.py compile_script/fullcone_tuic_source.py
+          install -m 0644 /tmp/backup/compile_script/fullcone_tuic_packages.py compile_script/fullcone_tuic_packages.py
+          python3 compile_script/fullcone_tuic_packages.py restore config/immortalwrt_config
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -964,6 +967,7 @@ jobs:
                   echo "Invalid package Kconfig for $i"
                   exit 1
               fi
+              python3 "$GITHUB_WORKSPACE/compile_script/fullcone_tuic_packages.py" check "$source_code_platform" "$i" .config || exit 1
               case "$i" in
                   X86|X86_AllImages|X86_VMware)
                       for package in nikki luci-app-nikki luci-i18n-nikki-zh-cn mihomo-meta tc-full fullcone-flow luci-app-accesspolicycontroller smartdns smartdns-ui luci-app-smartdns; do
@@ -5482,10 +5486,10 @@ jobs:
                     fi
                     find . -maxdepth 1 -type f ! -name '*-*-*' ! -name sha256sums -delete'''.replace('__FC_EXPR_OPEN__', '$'+'{{')))
                   t=replace(t,"! -name 'immortalwrt-x86-64-generic-vmware-kernel.bin' \\","! -name 'immortalwrt-x86-64-generic-vmware-kernel.bin' \\\n              ! -name \"$metadata_prefix-*\" \\\n              ! -name sha256sums \\")
-                  t=replace(t,'echo "FIRMWARE=$firmware_path"','''python3 "$GITHUB_WORKSPACE/compile_script/fullcone_manifest.py" "$GITHUB_WORKSPACE/openwrt/.config" .
+                  t=replace(t,'echo "FIRMWARE=$firmware_path"','''python3 "$GITHUB_WORKSPACE/compile_script/fullcone_manifest.py" "$GITHUB_WORKSPACE/openwrt/.config" . "__FC_EXPR_OPEN__ matrix.source_code_platform }}" "__FC_EXPR_OPEN__ matrix.platform }}"
                     rm -f sha256sums
                     find . -maxdepth 1 -type f ! -name '*-sha256sums' -print0 | sort -z | xargs -0 sha256sum > "$metadata_prefix-sha256sums"
-                    echo "FIRMWARE=$firmware_path"''')
+                    echo "FIRMWARE=$firmware_path"'''.replace('__FC_EXPR_OPEN__', '$'+'{{'))
                   return t
               s=step(s,'Organize Files',organize)
               archive=('''      - name: Archive complete compiler diagnostics
@@ -5513,12 +5517,18 @@ jobs:
 
           Path('compile_script/fullcone_manifest.py').write_text('''from pathlib import Path
           import sys
-          config=Path(sys.argv[1]).read_text().splitlines()
+          from fullcone_tuic_packages import require_config, require_manifest
+          config_text=Path(sys.argv[1]).read_text(encoding="utf-8")
+          config=config_text.splitlines()
+          source,target=sys.argv[3:5]
+          require_config(source,target,config_text)
           manifests=list(Path(sys.argv[2]).glob('*.manifest'))
           if not manifests: raise SystemExit('Missing firmware manifest')
           features=['nikki','luci-app-nikki','luci-i18n-nikki-zh-cn','mihomo-meta','fullcone-flow','luci-app-accesspolicycontroller','tc-full','smartdns','smartdns-ui','luci-app-smartdns']
           for path in manifests:
-              packages={line.split(' - ',1)[0] for line in path.read_text().splitlines()}
+              lines=path.read_text(encoding='utf-8').splitlines()
+              require_manifest(source,target,path,lines)
+              packages={line.split(' - ',1)[0] for line in lines}
               missing=[p for p in features if 'CONFIG_PACKAGE_'+p+'=y' in config and p not in packages]
               if missing: raise SystemExit(f'{path}: selected packages missing: {missing}')
           print('Selected feature manifest validation passed')
@@ -7041,6 +7051,10 @@ jobs:
         id: validate
         run: |
           set -euo pipefail
+          for config in config/immortalwrt_config/*.config; do
+            target="${config##*/}"
+            python3 compile_script/fullcone_tuic_packages.py check immortalwrt "${target%.config}" "$config"
+          done
 
           python3 - <<'PY'
           import json
