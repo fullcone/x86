@@ -53,3 +53,4 @@ echo "Updated feeds.conf.default"
 # ---------------------------------------------------------------end feeds update---------------------------------------------------------------
 
 clone_custom_packages
+python3 "$PARENT_DIR/../compile_script/fullcone_regression_sources.py"

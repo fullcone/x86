@@ -82,6 +82,7 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/backup/.github/workflows
           cp .github/workflows/sync_upstream.yml /tmp/backup/.github/workflows/
+          install -D -m 0644 compile_script/fullcone_regression_sources.py /tmp/backup/compile_script/fullcone_regression_sources.py
           install -D -m 0644 compile_script/fullcone_tuic_source.py /tmp/backup/compile_script/fullcone_tuic_source.py
           install -D -m 0644 compile_script/fullcone_tuic_packages.py /tmp/backup/compile_script/fullcone_tuic_packages.py
 
@@ -7046,6 +7047,23 @@ jobs:
           workflow = Path('.github/workflows/Build_Multi_Platform(V6).yml')
           workflow.write_bytes(apply_guard(workflow.read_text(encoding='utf-8')).encode('utf-8'))
           PY
+
+      - name: Preserve the Bandix and Rockchip source repairs
+        run: |
+          set -euo pipefail
+          install -m 0644 /tmp/backup/compile_script/fullcone_regression_sources.py compile_script/fullcone_regression_sources.py
+          python3 - <<'SOURCE_REPAIR'
+          from pathlib import Path
+          path = Path("diy_script/immortalwrt_diy/diy-part1.sh")
+          text = path.read_text(encoding="utf-8")
+          anchor = "\nclone_custom_packages"
+          hook = 'python3 "$PARENT_DIR/../compile_script/fullcone_regression_sources.py"'
+          if text.splitlines().count("clone_custom_packages") != 1 or hook in text:
+              raise SystemExit("Unrecognized DIY Part 1 source-repair insertion point")
+          path.write_text(text.replace(anchor, anchor + "\n" + hook, 1).rstrip() + "\n", encoding="utf-8")
+          SOURCE_REPAIR
+          python3 -m py_compile compile_script/fullcone_regression_sources.py
+          bash -n diy_script/immortalwrt_diy/diy-part1.sh
 
       - name: Validate generated repository
         id: validate
