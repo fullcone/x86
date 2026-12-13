@@ -69,7 +69,7 @@ jobs:
       - name: Read Platforms From File
         id: read-platforms
         env:
-          FC_BUILD_PLATFORMS: 'X86,X86_AllImages,X86_VMware,R6S'
+          FC_BUILD_PLATFORMS: 'X86_VMware'
         run: |
           bash compile_script/platforms.sh
           python3 - <<'MATRIX_SCOPE'
