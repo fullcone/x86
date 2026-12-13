@@ -7062,7 +7062,7 @@ jobs:
               raise SystemExit("Unrecognized DIY Part 1 source-repair insertion point")
           path.write_text(text.replace(anchor, anchor + "\n" + hook, 1).rstrip() + "\n", encoding="utf-8")
           SOURCE_REPAIR
-          python3 -m py_compile compile_script/fullcone_regression_sources.py
+          python3 -c 'from pathlib import Path; p = Path("compile_script/fullcone_regression_sources.py"); compile(p.read_bytes(), str(p), "exec")'
           bash -n diy_script/immortalwrt_diy/diy-part1.sh
 
       - name: Validate generated repository
