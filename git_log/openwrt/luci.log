@@ -1,9 +1,0 @@
-<details> <summary> <b>luci new commit log :rocket: </b> </summary>
-
-#### [:mega: Full Changelog. ](https://github.com/openwrt/luci/compare/d84362e69a11d369ec13ab94b799489d069bdb6a...a82301f7a96de8fa1e0ec120e63d83d0657477dc)  
-:heavy_exclamation_mark: The list displays only the latest 15 commit logs.  
-
-SHA|Author|Date|Message
--|-|-|-
-a82301f7a9|Tikhon Ostapenko|Thu Nov 19 09:20:56 2026 +0000|luci-app-acme: fix issue date for symlinked certificates
-</details>
