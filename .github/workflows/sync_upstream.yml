@@ -133,6 +133,43 @@ jobs:
           elif new not in text:
               raise SystemExit("未找到 source_code_platforms，无法确认上游 platforms.sh 结构")
 
+          # Keep FullCone's public target IDs and flat paths stable even when
+          # upstream names configurations after their device profiles.
+          nested_configs = {
+              "X86": "x86/64/DEVICE_generic.config",
+              **{name: f"rockchip/armv8/DEVICE_friendlyarm_nanopi-{name.lower()}.config"
+                 for name in ("R2S", "R3S", "R4S", "R4SE", "R5C", "R5S", "R6C", "R6S")},
+              **{name: f"rockchip/armv8/DEVICE_lunzn_fastrhino-{name.lower()}.config"
+                 for name in ("R66S", "R68S")},
+          }
+
+          dynamic_scan = re.compile(
+              r'^for _p in "\$\{source_code_platforms\[@\]\}"; do\n'
+              r'(?=[^\n]*Get_Config_List)[^\n]+\ndone$', re.MULTILINE
+          )
+          if dynamic_scan.search(text):
+              config_root = Path("config/immortalwrt_config")
+              seed_root = Path("config/seed/immortalwrt_config")
+              moves = []
+              for name, relative in nested_configs.items():
+                  for root in (config_root, seed_root):
+                      source = root / relative
+                      target = root / f"{name}.config"
+                      if not source.is_file() or target.exists():
+                          raise SystemExit(f"Cannot map {name}: expected {source} and no {target}")
+                      moves.append((source, target))
+
+              value_marker = "immortalwrt_value='{\n"
+              if text.count(value_marker) != 1:
+                  raise SystemExit("Unexpected ImmortalWrt matrix value declaration")
+              text = text.replace(value_marker, value_marker
+                                  + '  "CONFIGS": "config/immortalwrt_config",\n', 1)
+              text = dynamic_scan.sub(
+                  "immortalwrt_platforms=(" + " ".join(nested_configs) + ")", text, count=1
+              )
+              for source, target in moves:
+                  source.rename(target)
+
           pattern = re.compile(r"immortalwrt_platforms=\(([^)]*)\)")
           match = pattern.search(text)
           if not match:
@@ -4760,7 +4797,11 @@ jobs:
                   '          [ "${#packages[@]}" -gt 0 ] || { echo "::error::Dependency manifest is empty: $dependency_file"; exit 1; }',
                   '          sudo -E apt-get -qq install "${packages[@]}"',
               ])
-              return replace_once(text, old, new, "local dependency manifest")
+              variants = (old, old.replace("sudo -E apt-get", "sudo apt-get", 1))
+              matches = [anchor for anchor in variants if anchor in text]
+              if len(matches) != 1:
+                  raise SystemExit("Unable to identify a unique upstream dependency install command")
+              return replace_once(text, matches[0], new, "local dependency manifest")
 
 
           shared_group = f"openwrt-repository-{gha('github.repository')}-{gha('github.ref')}"
@@ -7387,10 +7428,12 @@ jobs:
 
           if set(values) != {"matrix", "source_matrix_json"}:
               raise SystemExit(f"Unexpected platforms.sh outputs: {sorted(values)}")
-          platforms = {item["platform"] for item in values["matrix"]}
-          required = {"X86", "X86_AllImages", "X86_VMware", "AX3600", "AX3600_stock"}
-          if not required.issubset(platforms):
-              raise SystemExit(f"Main matrix is missing custom platforms: {sorted(required - platforms)}")
+          ids = [item["platform"] for item in values["matrix"]]
+          platforms = set(ids)
+          expected = {"X86", "X86_AllImages", "X86_VMware", "AX3600", "AX3600_stock",
+                      "R2S", "R3S", "R4S", "R4SE", "R5C", "R5S", "R6C", "R6S", "R66S", "R68S"}
+          if platforms != expected or len(ids) != len(expected):
+              raise SystemExit(f"Unexpected or duplicate FullCone platform IDs: {ids}")
           if {item["source_code_platform"] for item in values["source_matrix_json"]} != {"immortalwrt"}:
               raise SystemExit("Source matrix must contain ImmortalWrt only")
           for item in values["matrix"]:
