@@ -95,9 +95,19 @@ inject_feed() {
 # =================================================================
 
 # 1. 注入基础依赖包
+# fullcone native stable Rust feed
+# Rust has moved out of OpenWrt packages master; keep ImmortalWrt's own
+# stable-branch Rust recipe and helpers instead of overwriting them.
+for rust_file in Makefile Config.in rust-host-build.mk rust-package.mk rust-values.mk; do
+    if [ ! -s "feeds/packages/lang/rust/$rust_file" ]; then
+        echo "::error::Native ImmortalWrt Rust feed is incomplete: $rust_file"
+        exit 1
+    fi
+done
+printf "native-rust-feed=%s\n" "$(git -C feeds/packages rev-parse HEAD)" >> source-versions.txt
+
 inject_feed "https://github.com/openwrt/packages.git" "feeds/packages/lang" \
-    "lang/golang" \
-    "lang/rust"
+    "lang/golang"
 
 # ssrp需要的依赖包
 inject_feed "https://github.com/coolsnowwolf/packages.git" "feeds/packages/net" \

@@ -2452,10 +2452,19 @@ jobs:
               "",
               "          df -hT",
           ])
-          if old_restore_cache in text:
-              text = text.replace(old_restore_cache, new_restore_cache, 1)
-          elif "GHCR base cache restore failed; cleaning partial restored build state." not in text:
-              raise SystemExit("未找到 V6 Restore Cache 逻辑，无法加入缓存失败清理")
+          # Upstream switched tar -I from "zstd -T0" to bare zstd.
+          # Accept either exact known restore block, keeping all FullCone cleanup guards.
+          restore_variants = (
+              old_restore_cache,
+              old_restore_cache.replace('tar -I "zstd -T0" -xf', 'tar -I zstd -xf'),
+          )
+          restore_matches = [block for block in restore_variants if block in text]
+          if len(restore_matches) == 1:
+              if text.count(restore_matches[0]) != 1:
+                  raise SystemExit("Upstream Restore Cache block is not unique")
+              text = text.replace(restore_matches[0], new_restore_cache, 1)
+          elif restore_matches or "GHCR base cache restore failed; cleaning partial restored build state." not in text:
+              raise SystemExit("Unknown or ambiguous V6 Restore Cache block")
 
           old_checkpoint_pack = "          tar -I \"zstd -T0 -10\" -cf - build_dir staging_dir dl | split -a 3 -d -b 5000M - /workdir/op_cache_raw_"
           new_checkpoint_pack = "          tar -I \"zstd -T0 -10\" -cf - build_dir staging_dir | split -a 3 -d -b 5000M - /workdir/op_cache_raw_"
@@ -5600,6 +5609,21 @@ jobs:
               s=replace(s,'        if [ -d "temp_repo/$p" ]; then','        if [ ! -d "temp_repo/$p" ]; then echo "::error::Required injected source missing: $p"; return 1; fi\n        if [ -d "temp_repo/$p" ]; then')
               return s
           change('diy_script/immortalwrt_diy/diy-part2.sh',diy2)
+          def native_rust(s):
+              go = 'inject_feed "https://github.com/openwrt/packages.git" "feeds/packages/lang" \\\n    "lang/golang"'
+              legacy = 'inject_feed "https://github.com/openwrt/packages.git" "feeds/packages/lang" \\\n    "lang/golang" \\\n    "lang/rust"'
+              guard = '# fullcone native stable Rust feed\n# Rust has moved out of OpenWrt packages master; keep ImmortalWrt\'s own\n# stable-branch Rust recipe and helpers instead of overwriting them.\nfor rust_file in Makefile Config.in rust-host-build.mk rust-package.mk rust-values.mk; do\n    if [ ! -s "feeds/packages/lang/rust/$rust_file" ]; then\n        echo "::error::Native ImmortalWrt Rust feed is incomplete: $rust_file"\n        exit 1\n    fi\ndone\nprintf "native-rust-feed=%s\\n" "$(git -C feeds/packages rev-parse HEAD)" >> source-versions.txt\n\n'
+              if s.count(go) != 1:
+                  raise SystemExit("Cannot identify unique OpenWrt Go injection")
+              if legacy in s:
+                  s = s.replace(legacy, go, 1)
+              if '    "lang/rust"' in s:
+                  raise SystemExit("Unexpected floating Rust injection remains")
+              return s.replace(go, guard + go, 1)
+          native_path = Path('diy_script/immortalwrt_diy/diy-part2.sh')
+          native_text = native_path.read_text(encoding='utf8')
+          if "# fullcone native stable Rust feed" not in native_text:
+              native_path.write_text(native_rust(native_text), encoding='utf8')
           def diy3(s):
               s=s.replace('curl -sL ','curl --fail --retry 3 --retry-delay 2 -sSL ')
               s+='''
@@ -7294,6 +7318,8 @@ jobs:
                   "display_repository=",
               ),
               "diy_script/immortalwrt_diy/diy-part2.sh": (
+                  "# fullcone native stable Rust feed",
+                  "native-rust-feed=",
                   "# fullcone nikki mihomo conflict compatibility",
                   "# fullcone weechat conflict compatibility",
                   "Unexpected WeeChat variant conflicts",
