@@ -1,6 +1,6 @@
 #!/bin/bash
 
-source_code_platforms=(openwrt immortalwrt lede)
+source_code_platforms=(immortalwrt)
 
 source "$(dirname "${BASH_SOURCE[0]}")/config_path.sh"
 
@@ -14,6 +14,7 @@ openwrt_value='{
 }'
 
 immortalwrt_value='{
+  "CONFIGS": "config/immortalwrt_config",
   "REPO_URL": "https://github.com/immortalwrt/immortalwrt.git",
   "REPO_BRANCH": "openwrt-25.12",
   "DIY_P1_SH": "diy_script/immortalwrt_diy/diy-part1.sh",
@@ -30,9 +31,7 @@ lede_value='{
 }'
 
 # 平台列表直接取自 config/<平台>_config 下的 <PROFILE>.config 文件名
-for _p in "${source_code_platforms[@]}"; do
-    mapfile -t "${_p}_platforms" < <(Get_Config_List "$_p" | sed 's/\.config$//')
-done
+immortalwrt_platforms=(X86 X86_AllImages X86_VMware AX3600 AX3600_stock R2S R3S R4S R4SE R5C R5S R6C R6S R66S R68S)
 
 matrix_json="["
 source_matrix_json="["
