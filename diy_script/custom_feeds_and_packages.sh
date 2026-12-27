@@ -69,8 +69,8 @@ clone_custom_packages () {
 
     fullcone_retry_clone https://github.com/sirpdboy/netspeedtest.git ${path}netspeedtest || return 1
 
-    # git clone https://github.com/pymumu/openwrt-smartdns.git ${path}openwrt-smartdns
-    fullcone_retry_clone https://github.com/pymumu/luci-app-smartdns.git ${path}luci-app-smartdns || return 1
+    # git clone https://github.com/smartdns/openwrt-smartdns.git ${path}openwrt-smartdns
+    fullcone_retry_clone https://github.com/smartdns/luci-app-smartdns.git ${path}luci-app-smartdns || return 1
 
     fullcone_retry_clone https://github.com/timsaya/openwrt-bandix.git ${path}openwrt-bandix || return 1
     fullcone_retry_clone https://github.com/timsaya/luci-app-bandix.git ${path}luci-app-bandix || return 1

@@ -163,4 +163,4 @@ done
 
 all_REPO_URLS+=("${feeds_REPO_URLS[@]}")
 all_REPO_URLS+=("${custompackages_REPO_URLS[@]}")
-all_REPO_URLS+=("https://github.com/openwrt/packages.git master" "https://github.com/pymumu/smartdns.git" "https://github.com/pymumu/smartdns-webui.git")
+all_REPO_URLS+=("https://github.com/openwrt/packages.git master" "https://github.com/smartdns/smartdns.git" "https://github.com/smartdns/smartdns-webui.git")

@@ -596,15 +596,22 @@ jobs:
           import re
 
           custom_path = Path("diy_script/custom_feeds_and_packages.sh")
-          custom = custom_path.read_text(encoding="utf-8")
+          original_custom = custom_path.read_text(encoding="utf-8")
+          # GitHub transferred these repositories without changing their identities.
+          # Normalize only the two known package URLs; unrelated owners remain rejected.
+          custom = re.sub(
+              r"https://github\.com/pymumu/(openwrt-smartdns|luci-app-smartdns)\.git(?=[ \t\r\n]|$)",
+              r"https://github.com/smartdns/\1.git",
+              original_custom,
+          )
           feed = "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git"
           default_feed = re.compile(r'(?m)^([ \t]*")' + re.escape(feed) + r'("[ \t]*(?:#.*)?)$')
-          custom, changed = default_feed.subn(lambda m: m[1] + feed + ";main" + m[2], custom)
+          custom = default_feed.sub(lambda m: m[1] + feed + ";main" + m[2], custom)
           active = "\n".join(line for line in custom.splitlines() if not line.lstrip().startswith("#"))
           if "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main" not in active:
-              if not re.search(r"(?m)^\s*(?:git clone|fullcone_retry_clone) https://github.com/pymumu/openwrt-smartdns.git ", active):
+              if not re.search(r"(?m)^\s*(?:git clone|fullcone_retry_clone) https://github\.com/smartdns/openwrt-smartdns\.git ", active):
                   raise SystemExit("Missing active SmartDNS backend import")
-          if not re.search(r"(?m)^\s*(?:git clone|fullcone_retry_clone) https://github.com/pymumu/luci-app-smartdns.git ", active):
+          if not re.search(r"(?m)^\s*(?:git clone|fullcone_retry_clone) https://github\.com/smartdns/luci-app-smartdns\.git ", active):
               raise SystemExit("Missing active SmartDNS LuCI import")
           helper = r'''#!/usr/bin/env python3
           """Select one imported SmartDNS provider and preserve its pinned sources."""
@@ -706,7 +713,7 @@ jobs:
                   raise SystemExit("diy-part3 attempts anchor is missing or ambiguous")
               text = text.replace(anchor, 'attempts="${1:-1}"\n\n# fullcone fail-fast diy-part3\nset -euo pipefail\n', 1)
           path.write_text(text, encoding="utf-8")
-          if changed:
+          if custom != original_custom:
               custom_path.write_text(custom, encoding="utf-8")
           PY
 
@@ -5655,7 +5662,7 @@ jobs:
           }
           '''
               s=s.replace('process_repo() {',helper+'\nprocess_repo() {',1)
-              return s+'\nall_REPO_URLS+=("https://github.com/openwrt/packages.git master" "https://github.com/pymumu/smartdns.git" "https://github.com/pymumu/smartdns-webui.git")\n'
+              return s+'\nall_REPO_URLS+=("https://github.com/openwrt/packages.git master" "https://github.com/smartdns/smartdns.git" "https://github.com/smartdns/smartdns-webui.git")\n'
           change('compile_script/main_and_feeds_url.sh',state)
 
           # Also migrate an already-generated tree; the broad reliability marker predates this fix.
@@ -5669,14 +5676,28 @@ jobs:
           def checker(s):
               idx=s.index('HASH_STRING="$(printf')
               added=r'''# fullcone reliability 20261016
-          latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/pymumu/smartdns/releases/latest | jq -er .tag_name)"
+          latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/smartdns/smartdns/releases/latest | jq -er .tag_name)"
           [[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid latest SmartDNS tag"; exit 1; }
-          latest_commit="$(resolve_remote_commit https://github.com/pymumu/smartdns.git "refs/tags/$latest_tag")" || exit 1
+          latest_commit="$(resolve_remote_commit https://github.com/smartdns/smartdns.git "refs/tags/$latest_tag")" || exit 1
           records+=("smartdns-releases/latest=$latest_tag@$latest_commit")
 
           '''
               return s[:idx]+added+s[idx:]
           change('compile_script/update_checker.sh',checker)
+          # Migrate trees that already carry the broad reliability marker as well.
+          for source_file in ('compile_script/main_and_feeds_url.sh', 'compile_script/update_checker.sh'):
+              p = Path(source_file)
+              source_text = p.read_text(encoding='utf8')
+              for repository in ('smartdns', 'smartdns-webui'):
+                  source_text = source_text.replace(
+                      f'https://github.com/pymumu/{repository}.git',
+                      f'https://github.com/smartdns/{repository}.git',
+                  )
+              source_text = source_text.replace(
+                  'https://api.github.com/repos/pymumu/smartdns/releases/latest',
+                  'https://api.github.com/repos/smartdns/smartdns/releases/latest',
+              )
+              p.write_text(source_text, encoding='utf8')
 
           GPT_CODE=r'''from pathlib import Path
           import hashlib,json,struct,subprocess,sys,zlib
@@ -7304,11 +7325,13 @@ jobs:
               ),
               "compile_script/main_and_feeds_url.sh": (
                   'all_REPO_URLS+=("${custompackages_REPO_URLS[@]}")',
+                  "https://github.com/smartdns/smartdns.git",
+                  "https://github.com/smartdns/smartdns-webui.git",
               ),
               "diy_script/custom_feeds_and_packages.sh": (
                   "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main",
                   "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main",
-                  "github.com/pymumu/luci-app-smartdns.git",
+                  "github.com/smartdns/luci-app-smartdns.git",
               ),
               "compile_script/update_checker.sh": (
                   "fullcone/fullcone-flow",
@@ -7316,6 +7339,8 @@ jobs:
                   "x-access-token:${FC_TOKEN}",
                   "Unexpected source-state failure",
                   "display_repository=",
+                  "https://api.github.com/repos/smartdns/smartdns/releases/latest",
+                  "https://github.com/smartdns/smartdns.git",
               ),
               "diy_script/immortalwrt_diy/diy-part2.sh": (
                   "# fullcone native stable Rust feed",
@@ -7412,7 +7437,7 @@ jobs:
           custom_text = Path("diy_script/custom_feeds_and_packages.sh").read_text(encoding="utf-8")
           active = "\n".join(line for line in custom_text.splitlines() if not line.lstrip().startswith("#"))
           for pattern in (r'^\s*"src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main"',
-                          r'^\s*(?:git clone|fullcone_retry_clone) https://github.com/pymumu/luci-app-smartdns.git '):
+                          r'^\s*(?:git clone|fullcone_retry_clone) https://github\.com/smartdns/luci-app-smartdns\.git '):
               if not re.search(pattern, active, re.M):
                   raise SystemExit("Missing active SmartDNS import: " + pattern)
           helper = Path("compile_script/fullcone_smartdns.py").read_text(encoding="utf-8")

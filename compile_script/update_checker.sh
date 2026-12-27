@@ -113,9 +113,9 @@ if [ "$failures" -ne 0 ]; then
 fi
 
 # fullcone reliability 20261016
-latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/pymumu/smartdns/releases/latest | jq -er .tag_name)"
+latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/smartdns/smartdns/releases/latest | jq -er .tag_name)"
 [[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid latest SmartDNS tag"; exit 1; }
-latest_commit="$(resolve_remote_commit https://github.com/pymumu/smartdns.git "refs/tags/$latest_tag")" || exit 1
+latest_commit="$(resolve_remote_commit https://github.com/smartdns/smartdns.git "refs/tags/$latest_tag")" || exit 1
 records+=("smartdns-releases/latest=$latest_tag@$latest_commit")
 
 HASH_STRING="$(printf '%s\n' "${records[@]}" | sort | tr '\n' '|')"
