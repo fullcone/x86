@@ -1,4 +1,6 @@
 #!/bin/bash
+set -eo pipefail
+# fullcone reliability 20261016
 #
 # Copyright (c) 2019-2025 SmallProgram <https://github.com/smallprogram>
 #
@@ -51,3 +53,4 @@ echo "Updated feeds.conf.default"
 # ---------------------------------------------------------------end feeds update---------------------------------------------------------------
 
 clone_custom_packages
+python3 "$PARENT_DIR/../compile_script/fullcone_regression_sources.py"
