@@ -57,8 +57,44 @@ jobs:
     steps:
       - name: Generate Tag Name
         id: gen_release_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "release_tag=multi-platform_$(TZ='Asia/Shanghai' date +"%Y.%m.%d_%H.%M.%S")" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          python3 - <<'STABLE_RELEASE_TAG'
+          import datetime,json,os,re,subprocess,time
+          # The attempt-1 Init job start is immutable across full and partial reruns.
+          # Unlike run creation time, Init is serialized by the build concurrency group.
+          run_id=int(os.environ['GITHUB_RUN_ID'])
+          sha=os.environ['GITHUB_SHA']
+          endpoint=f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}/attempts/1/jobs?per_page=100"
+          for retry in range(4):
+              try:
+                  result=subprocess.run(['gh','api',endpoint],capture_output=True,text=True,timeout=20,check=True)
+                  data=json.loads(result.stdout)
+                  jobs=data['jobs']
+                  if not isinstance(jobs,list) or data['total_count']!=len(jobs):
+                      raise ValueError('incomplete attempt-1 job list')
+                  init=[j for j in jobs if j.get('name')=='Init']
+                  if len(init)!=1:
+                      raise ValueError('missing or ambiguous first Init job')
+                  job=init[0]
+                  if job.get('run_id')!=run_id or job.get('run_attempt')!=1 or job.get('head_sha')!=sha:
+                      raise ValueError('first Init identity mismatch')
+                  started=job.get('started_at')
+                  if not isinstance(started,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',started):
+                      raise ValueError('missing or invalid first Init start')
+                  stamp=datetime.datetime.strptime(started,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+                  tag='multi-platform_'+stamp.astimezone(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y.%m.%d_%H.%M.%S')
+                  break
+              except (subprocess.SubprocessError,ValueError,KeyError,TypeError,AttributeError,OSError):
+                  if retry==3:
+                      raise SystemExit('Unable to resolve unique attempt-1 Init start; refusing a different release tag')
+                  time.sleep(2*(retry+1))
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as output:
+              output.write('release_tag='+tag+'\n')
+          print('Stable release tag: '+tag)
+          STABLE_RELEASE_TAG
 
       - name: Checkout
         uses: actions/checkout@v7

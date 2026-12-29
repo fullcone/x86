@@ -4833,6 +4833,9 @@ jobs:
               raise SystemExit("Generated V6 build workflow was not found")
 
           build = require_file(build_path)
+          old_release_tag_step = '      - name: Generate Tag Name\n        id: gen_release_tag\n        run: |\n          echo "release_tag=multi-platform_$(TZ=\'Asia/Shanghai\' date +"%Y.%m.%d_%H.%M.%S")" >> $GITHUB_OUTPUT\n'
+          stable_release_tag_step = '      - name: Generate Tag Name\n        id: gen_release_tag\n        env:\n          GH_TOKEN: __FULLCONE_GH_TOKEN__\n        run: |\n          set -euo pipefail\n          python3 - <<\'STABLE_RELEASE_TAG\'\n          import datetime,json,os,re,subprocess,time\n          # The attempt-1 Init job start is immutable across full and partial reruns.\n          # Unlike run creation time, Init is serialized by the build concurrency group.\n          run_id=int(os.environ[\'GITHUB_RUN_ID\'])\n          sha=os.environ[\'GITHUB_SHA\']\n          endpoint=f"/repos/{os.environ[\'GITHUB_REPOSITORY\']}/actions/runs/{run_id}/attempts/1/jobs?per_page=100"\n          for retry in range(4):\n              try:\n                  result=subprocess.run([\'gh\',\'api\',endpoint],capture_output=True,text=True,timeout=20,check=True)\n                  data=json.loads(result.stdout)\n                  jobs=data[\'jobs\']\n                  if not isinstance(jobs,list) or data[\'total_count\']!=len(jobs):\n                      raise ValueError(\'incomplete attempt-1 job list\')\n                  init=[j for j in jobs if j.get(\'name\')==\'Init\']\n                  if len(init)!=1:\n                      raise ValueError(\'missing or ambiguous first Init job\')\n                  job=init[0]\n                  if job.get(\'run_id\')!=run_id or job.get(\'run_attempt\')!=1 or job.get(\'head_sha\')!=sha:\n                      raise ValueError(\'first Init identity mismatch\')\n                  started=job.get(\'started_at\')\n                  if not isinstance(started,str) or not re.fullmatch(r\'\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z\',started):\n                      raise ValueError(\'missing or invalid first Init start\')\n                  stamp=datetime.datetime.strptime(started,\'%Y-%m-%dT%H:%M:%SZ\').replace(tzinfo=datetime.timezone.utc)\n                  tag=\'multi-platform_\'+stamp.astimezone(datetime.timezone(datetime.timedelta(hours=8))).strftime(\'%Y.%m.%d_%H.%M.%S\')\n                  break\n              except (subprocess.SubprocessError,ValueError,KeyError,TypeError,AttributeError,OSError):\n                  if retry==3:\n                      raise SystemExit(\'Unable to resolve unique attempt-1 Init start; refusing a different release tag\')\n                  time.sleep(2*(retry+1))\n          with open(os.environ[\'GITHUB_OUTPUT\'],\'a\',encoding=\'utf-8\') as output:\n              output.write(\'release_tag=\'+tag+\'\\n\')\n          print(\'Stable release tag: \'+tag)\n          STABLE_RELEASE_TAG\n'.replace("__FULLCONE_GH_TOKEN__", gha("github.token"))
+          build = replace_once(build, old_release_tag_step, stable_release_tag_step, "stable release tag across reruns")
           build = add_concurrency(build, shared_group)
           build = set_env_value(build, "FORCE_REBUILD", force_rebuild)
           build = use_local_dependency_manifest(build)
@@ -7304,6 +7307,60 @@ jobs:
               missing = [marker for marker in markers if marker not in text]
               if missing:
                   raise SystemExit(f"{name}: required engineering markers are missing: {missing}")
+
+          import contextlib
+          import datetime
+          import io
+          import os
+          import subprocess
+          import tempfile
+          from types import SimpleNamespace
+          from unittest.mock import patch
+
+          build_text=(workflow_dir / "Build_Multi_Platform(V6).yml").read_text(encoding="utf-8")
+          blocks=re.findall(r"python3 - <<'STABLE_RELEASE_TAG'\n(.*?)\n          STABLE_RELEASE_TAG",build_text,re.S)
+          if len(blocks)!=1:
+              raise SystemExit("Missing unique stable release tag resolver")
+          release_code=compile("\n".join(line[10:] for line in blocks[0].splitlines()),"release-tag-resolver","exec")
+          fixture={"name":"Init","run_id":42,"run_attempt":1,"head_sha":"a"*40,"started_at":"2026-12-29T09:47:09Z"}
+          def run_release_case(responses, attempt, expected):
+              calls=[]
+              def fake_gh(args, **kwargs):
+                  calls.append(args)
+                  response=responses[min(len(calls)-1,len(responses)-1)]
+                  if isinstance(response,Exception):
+                      raise response
+                  return SimpleNamespace(stdout=response if isinstance(response,str) else json.dumps(response))
+              with tempfile.TemporaryDirectory() as tmp:
+                  output=Path(tmp) / "out"
+                  env={"GITHUB_RUN_ID":"42","GITHUB_RUN_ATTEMPT":str(attempt),"GITHUB_REPOSITORY":"example/test","GITHUB_SHA":"a"*40,"GITHUB_OUTPUT":str(output)}
+                  with patch.dict(os.environ,env), patch("subprocess.run",side_effect=fake_gh), patch("time.sleep"), contextlib.redirect_stdout(io.StringIO()):
+                      try:
+                          exec(release_code,{})
+                      except SystemExit:
+                          if expected is not None:
+                              raise
+                      else:
+                          if expected is None:
+                              raise SystemExit("Invalid release resolver response was accepted")
+                  if any(call!=["gh","api","/repos/example/test/actions/runs/42/attempts/1/jobs?per_page=100"] for call in calls):
+                      raise SystemExit("Release resolver did not pin attempt 1")
+                  actual=output.read_text(encoding="utf-8") if output.exists() else None
+                  if actual!=expected:
+                      raise SystemExit(f"Unexpected release tag result: {actual!r}")
+                  if expected is None and len(calls)!=4:
+                      raise SystemExit("Release resolver did not use bounded retries")
+          def response(*jobs):
+              return {"total_count":len(jobs),"jobs":list(jobs)}
+          good=response(fixture)
+          target="release_tag=multi-platform_2026.12.29_17.47.09\n"
+          run_release_case([good],1,target)
+          run_release_case([good],2,target)
+          run_release_case([good],3,target)
+          run_release_case([subprocess.TimeoutExpired("gh",20),good],2,target)
+          for bad in (response(),response(fixture,fixture),response({**fixture,"run_id":43}),response({**fixture,"run_attempt":2}),response({**fixture,"head_sha":"b"*40}),response({**fixture,"started_at":None}),response({**fixture,"started_at":"2026-02-30T00:00:00Z"}),{"total_count":101,"jobs":[fixture]},"not json"):
+              run_release_case([bad],2,None)
+          print("Stable release tag regression passed (13 cases)")
 
           def checkout_steps_missing_credential_guard(text):
               lines = text.splitlines()
