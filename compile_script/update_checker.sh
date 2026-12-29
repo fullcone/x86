@@ -113,8 +113,34 @@ if [ "$failures" -ne 0 ]; then
 fi
 
 # fullcone reliability 20261016
-latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/smartdns/smartdns/releases/latest | jq -er .tag_name)"
-[[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid latest SmartDNS tag"; exit 1; }
+# fullcone SmartDNS release lookup retry
+resolve_smartdns_latest_tag() {
+  local url="https://api.github.com/repos/smartdns/smartdns/releases/latest"
+  local attempt response http_status body tag curl_status parse_status reason
+  for attempt in 1 2 3 4; do
+    if response="$(curl --silent --show-error --location --connect-timeout 10 --max-time 30 --write-out '\n%{http_code}' "$url")"; then
+      http_status="${response##*$'\n'}"
+      body="${response%$'\n'*}"
+      if [[ "$http_status" != "200" ]]; then
+        reason="HTTP $http_status"
+      elif tag="$(jq -ers 'select(length == 1) | .[0] | select(type == "object") | .tag_name | select(type == "string" and length > 0 and (test("[^A-Za-z0-9._-]") | not))' <<< "$body" 2>/dev/null)"; then
+        printf '%s\n' "$tag"
+        return 0
+      else
+        parse_status=$?
+        reason="HTTP 200 but invalid release tag (jq exit $parse_status)"
+      fi
+    else
+      curl_status=$?
+      reason="curl exit $curl_status"
+    fi
+    echo "::warning::SmartDNS latest release lookup failed (attempt $attempt/4: $reason)" >&2
+    if [[ "$attempt" -lt 4 ]]; then sleep "$((attempt * 2))"; fi
+  done
+  echo "::error::Unable to resolve the latest published SmartDNS release after four attempts; refusing partial source state." >&2
+  return 1
+}
+latest_tag="$(resolve_smartdns_latest_tag)" || exit 1
 latest_commit="$(resolve_remote_commit https://github.com/smartdns/smartdns.git "refs/tags/$latest_tag")" || exit 1
 records+=("smartdns-releases/latest=$latest_tag@$latest_commit")
 

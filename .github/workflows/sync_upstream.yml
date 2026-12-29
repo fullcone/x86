@@ -5673,16 +5673,42 @@ jobs:
           if old in s:
               s=replace(s,old,"        if ! url=$(echo \"$line\" | grep -oP 'https?://\\S+'); then\n            continue\n        fi")
           p.write_text(s,encoding='utf8')
-          def checker(s):
-              idx=s.index('HASH_STRING="$(printf')
-              added=r'''# fullcone reliability 20261016
-          latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/smartdns/smartdns/releases/latest | jq -er .tag_name)"
-          [[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid latest SmartDNS tag"; exit 1; }
+          smartdns_checker_addition=r'''# fullcone reliability 20261016
+          # fullcone SmartDNS release lookup retry
+          resolve_smartdns_latest_tag() {
+            local url="https://api.github.com/repos/smartdns/smartdns/releases/latest"
+            local attempt response http_status body tag curl_status parse_status reason
+            for attempt in 1 2 3 4; do
+              if response="$(curl --silent --show-error --location --connect-timeout 10 --max-time 30 --write-out '\n%{http_code}' "$url")"; then
+                http_status="${response##*$'\n'}"
+                body="${response%$'\n'*}"
+                if [[ "$http_status" != "200" ]]; then
+                  reason="HTTP $http_status"
+                elif tag="$(jq -ers 'select(length == 1) | .[0] | select(type == "object") | .tag_name | select(type == "string" and length > 0 and (test("[^A-Za-z0-9._-]") | not))' <<< "$body" 2>/dev/null)"; then
+                  printf '%s\n' "$tag"
+                  return 0
+                else
+                  parse_status=$?
+                  reason="HTTP 200 but invalid release tag (jq exit $parse_status)"
+                fi
+              else
+                curl_status=$?
+                reason="curl exit $curl_status"
+              fi
+              echo "::warning::SmartDNS latest release lookup failed (attempt $attempt/4: $reason)" >&2
+              if [[ "$attempt" -lt 4 ]]; then sleep "$((attempt * 2))"; fi
+            done
+            echo "::error::Unable to resolve the latest published SmartDNS release after four attempts; refusing partial source state." >&2
+            return 1
+          }
+          latest_tag="$(resolve_smartdns_latest_tag)" || exit 1
           latest_commit="$(resolve_remote_commit https://github.com/smartdns/smartdns.git "refs/tags/$latest_tag")" || exit 1
           records+=("smartdns-releases/latest=$latest_tag@$latest_commit")
 
           '''
-              return s[:idx]+added+s[idx:]
+          def checker(s):
+              idx=s.index('HASH_STRING="$(printf')
+              return s[:idx]+smartdns_checker_addition+s[idx:]
           change('compile_script/update_checker.sh',checker)
           # Migrate trees that already carry the broad reliability marker as well.
           for source_file in ('compile_script/main_and_feeds_url.sh', 'compile_script/update_checker.sh'):
@@ -5697,6 +5723,10 @@ jobs:
                   'https://api.github.com/repos/pymumu/smartdns/releases/latest',
                   'https://api.github.com/repos/smartdns/smartdns/releases/latest',
               )
+              if source_file == 'compile_script/update_checker.sh' and '# fullcone SmartDNS release lookup retry' not in source_text:
+                  previous = 'latest_tag="$(curl --fail --retry 3 --retry-delay 2 -sSL https://api.github.com/repos/smartdns/smartdns/releases/latest | jq -er .tag_name)"\n[[ "$latest_tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid latest SmartDNS tag"; exit 1; }'
+                  fixed = smartdns_checker_addition[smartdns_checker_addition.index('# fullcone SmartDNS release lookup retry'):smartdns_checker_addition.index('latest_commit=')]
+                  source_text = replace(source_text, previous, fixed.rstrip())
               p.write_text(source_text, encoding='utf8')
 
           GPT_CODE=r'''from pathlib import Path
@@ -7339,6 +7369,8 @@ jobs:
                   "x-access-token:${FC_TOKEN}",
                   "Unexpected source-state failure",
                   "display_repository=",
+                  "# fullcone SmartDNS release lookup retry",
+                  "resolve_smartdns_latest_tag",
                   "https://api.github.com/repos/smartdns/smartdns/releases/latest",
                   "https://github.com/smartdns/smartdns.git",
               ),
@@ -7426,6 +7458,51 @@ jobs:
           leftovers = [marker for marker in obsolete_update_auth if marker in update_checker_text]
           if leftovers:
               raise SystemExit(f"obsolete Update Checker authentication remains: {leftovers}")
+
+          # Regression fixtures exercise the actual helper with real bash/jq and simulated HTTP responses.
+          import subprocess
+          import tempfile
+          lookup = update_checker_text.split("# fullcone SmartDNS release lookup retry\n", 1)[1].split('\nlatest_tag="$(resolve_smartdns_latest_tag)"', 1)[0]
+          mock = r"""
+          curl() {
+            local n
+            n=$(<"$TEST_DIR/count")
+            n=$((n+1))
+            printf '%s' "$n" > "$TEST_DIR/count"
+            cat "$TEST_DIR/$n.response"
+            return "$(cat "$TEST_DIR/$n.status")"
+          }
+          sleep() { :; }
+          """
+          valid = ('{"tag_name":"Release48.5"}\n200', 0)
+          cases = [
+              ("valid", [valid], True),
+              ("empty", [("\n200", 0), valid], True),
+              ("malformed", [("{\n200", 0), valid], True),
+              ("missing", [('{"message":"no tag"}\n200', 0), valid], True),
+              ("http", [('{"message":"rate limited"}\n403', 0), valid], True),
+              ("timeout", [("\n000", 28), valid], True),
+              ("invalid", [('{"tag_name":"bad/tag"}\n200', 0), valid], True),
+              ("multiple", [('{"tag_name":"a"} {"tag_name":"b"}\n200', 0), valid], True),
+              ("type", [('{"tag_name":123}\n200', 0), valid], True),
+              ("persistent", [("\n200", 0)] * 4, False),
+          ]
+          for name, responses, success in cases:
+              with tempfile.TemporaryDirectory() as directory:
+                  test_root = Path(directory)
+                  (test_root / "count").write_text("0", encoding="utf8")
+                  for index, (body, status) in enumerate(responses, 1):
+                      (test_root / f"{index}.response").write_text(body, encoding="utf8")
+                      (test_root / f"{index}.status").write_text(str(status), encoding="utf8")
+                  run = subprocess.run(
+                      ["bash", "-c", 'set -Eeuo pipefail\nTEST_DIR="$1"\n' + mock + "\n" + lookup + "\nresolve_smartdns_latest_tag", "test", directory],
+                      capture_output=True, text=True, timeout=20,
+                  )
+                  if (run.returncode == 0) != success or run.stdout.strip() != ("Release48.5" if success else "") or (test_root / "count").read_text() != str(len(responses)):
+                      raise SystemExit(f"SmartDNS release retry regression failed: {name}: rc={run.returncode}, stderr={run.stderr}")
+                  if not success and "refusing partial source state" not in run.stderr:
+                      raise SystemExit("SmartDNS exhaustion did not fail closed")
+          print(f"SmartDNS release lookup regression passed ({len(cases)} cases)")
 
           diy_part2_text = Path("diy_script/immortalwrt_diy/diy-part2.sh").read_text(encoding="utf-8")
           for tag in ("PY_WEECHAT", "PY_METADATA"):
